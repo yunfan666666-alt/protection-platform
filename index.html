@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>保护项目管理与效果评估平台</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <aside class="sidebar" aria-label="平台导航">
+        <div class="brand">
+          <div class="brand-mark">保</div>
+          <div>
+            <h1>保护项目管理与效果评估平台</h1>
+            <p>项目台账、过程监管、成效评估一体化</p>
+          </div>
+        </div>
+
+        <nav class="nav-list">
+          <button class="nav-button active" type="button" data-view="dashboard">总览看板</button>
+          <button class="nav-button" type="button" data-view="projects">项目管理</button>
+          <button class="nav-button" type="button" data-view="evaluation">效果评估</button>
+          <button class="nav-button" type="button" data-view="reports">报告中心</button>
+        </nav>
+
+        <section class="sidebar-card">
+          <span>今日重点</span>
+          <strong id="todayFocus">加载中...</strong>
+          <p>高风险、低评分和进度滞后的项目会进入重点清单。</p>
+        </section>
+      </aside>
+
+      <section class="workspace">
+        <header class="topbar">
+          <div>
+            <p class="eyebrow">工作台</p>
+            <h2 id="viewTitle">总览看板</h2>
+          </div>
+          <div class="topbar-actions">
+            <label class="search-box">
+              <span>搜索</span>
+              <input id="searchInput" type="search" placeholder="项目名称、区域、负责人" />
+            </label>
+            <button class="primary-button" id="newProjectButton" type="button">新增项目</button>
+          </div>
+        </header>
+
+        <section class="view active" id="dashboardView">
+          <div class="metric-grid" id="metricGrid"></div>
+          <div class="dashboard-grid">
+            <article class="panel score-panel">
+              <div class="panel-heading">
+                <h3>综合成效排行</h3>
+                <span>生态 40% / 管理 25% / 资金 20% / 公众 15%</span>
+              </div>
+              <div class="rank-list" id="rankList"></div>
+            </article>
+            <article class="panel">
+              <div class="panel-heading">
+                <h3>进度与资金</h3>
+                <span>单位：万元</span>
+              </div>
+              <div class="chart-bars" id="budgetChart"></div>
+            </article>
+          </div>
+        </section>
+
+        <section class="view" id="projectsView">
+          <article class="panel">
+            <div class="panel-heading">
+              <h3>项目台账</h3>
+              <span id="projectCount">0 个项目</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>项目名称</th>
+                    <th>类型</th>
+                    <th>状态</th>
+                    <th>进度</th>
+                    <th>资金执行</th>
+                    <th>风险</th>
+                    <th>评分</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="projectRows"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <section class="view" id="evaluationView">
+          <div class="evaluation-layout">
+            <article class="panel">
+              <div class="panel-heading">
+                <h3>项目选择</h3>
+                <span>点击项目查看指标</span>
+              </div>
+              <div class="evaluation-list" id="evaluationList"></div>
+            </article>
+            <article class="panel">
+              <div class="panel-heading">
+                <h3 id="evaluationTitle">请选择项目</h3>
+                <span id="evaluationRating">--</span>
+              </div>
+              <div class="indicator-grid" id="indicatorGrid"></div>
+              <div class="milestone-list" id="milestoneList"></div>
+            </article>
+          </div>
+        </section>
+
+        <section class="view" id="reportsView">
+          <div class="report-grid">
+            <article class="panel report-card">
+              <h3>月度监管简报</h3>
+              <p>汇总项目进度、资金执行、风险项目和评估结论。</p>
+              <button type="button" id="copyMonthlyReport">生成摘要</button>
+            </article>
+            <article class="panel report-card">
+              <h3>问题整改清单</h3>
+              <p>聚焦高风险、低评分和节点滞后的项目。</p>
+              <button type="button" id="copyRiskReport">生成清单</button>
+            </article>
+          </div>
+          <article class="panel">
+            <div class="panel-heading">
+              <h3>操作日志</h3>
+              <span>本地留痕</span>
+            </div>
+            <div class="log-list" id="logList"></div>
+          </article>
+        </section>
+      </section>
+    </main>
+
+    <dialog id="projectDialog">
+      <form id="projectForm" method="dialog">
+        <div class="dialog-heading">
+          <h3 id="dialogTitle">新增项目</h3>
+          <button type="button" class="ghost-button" id="closeDialogButton">关闭</button>
+        </div>
+        <div class="form-grid">
+          <label>项目名称<input name="name" required /></label>
+          <label>
+            类型
+            <select name="category">
+              <option>湿地保护</option>
+              <option>生物多样性</option>
+              <option>生态修复</option>
+              <option>文物保护</option>
+              <option>环境治理</option>
+            </select>
+          </label>
+          <label>区域<input name="area" /></label>
+          <label>负责人<input name="owner" /></label>
+          <label>
+            状态
+            <select name="status">
+              <option>实施中</option>
+              <option>待验收</option>
+              <option>已完成</option>
+              <option>预警</option>
+            </select>
+          </label>
+          <label>
+            风险
+            <select name="risk">
+              <option>低</option>
+              <option>中</option>
+              <option>高</option>
+            </select>
+          </label>
+          <label>预算（万元）<input name="budget" type="number" min="0" step="0.1" /></label>
+          <label>已支出（万元）<input name="spent" type="number" min="0" step="0.1" /></label>
+          <label>进度（%）<input name="progress" type="number" min="0" max="100" /></label>
+          <label>开始日期<input name="startDate" type="date" /></label>
+          <label>结束日期<input name="endDate" type="date" /></label>
+          <label class="wide">项目说明<textarea name="description" rows="3"></textarea></label>
+        </div>
+
+        <fieldset>
+          <legend>效果评估指标</legend>
+          <div class="form-grid compact">
+            <label>生态成效<input name="ecology" type="number" min="0" max="100" /></label>
+            <label>过程管理<input name="management" type="number" min="0" max="100" /></label>
+            <label>资金规范<input name="fund" type="number" min="0" max="100" /></label>
+            <label>公众参与<input name="public" type="number" min="0" max="100" /></label>
+          </div>
+        </fieldset>
+
+        <div class="dialog-actions">
+          <button type="button" class="danger-button" id="deleteProjectButton">删除项目</button>
+          <button type="submit" class="primary-button">保存</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script src="./app.js"></script>
+  </body>
+</html>
