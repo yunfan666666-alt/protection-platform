@@ -1,524 +1,208 @@
-const STORAGE_KEY = "protection-platform-data-v1";
+const KEY = "protection-platform-data-v2";
+const $ = (s) => document.querySelector(s);
+let state = { view: "dashboard", query: "", selected: null, editing: null, projects: [], logs: [] };
 
-const state = {
-  projects: [],
-  logs: [],
-  overview: {},
-  view: "dashboard",
-  query: "",
-  selectedProjectId: null,
-  editingProjectId: null,
-};
+const viewTitles = { dashboard: "总览看板", projects: "项目管理", evaluation: "效果评估", reports: "报告中心" };
+const indicatorNames = { ecology: "生态成效", management: "过程管理", fund: "资金规范", public: "公众参与" };
 
 const els = {
-  viewTitle: document.querySelector("#viewTitle"),
-  searchInput: document.querySelector("#searchInput"),
-  newProjectButton: document.querySelector("#newProjectButton"),
-  metricGrid: document.querySelector("#metricGrid"),
-  rankList: document.querySelector("#rankList"),
-  budgetChart: document.querySelector("#budgetChart"),
-  projectRows: document.querySelector("#projectRows"),
-  projectCount: document.querySelector("#projectCount"),
-  evaluationList: document.querySelector("#evaluationList"),
-  evaluationTitle: document.querySelector("#evaluationTitle"),
-  evaluationRating: document.querySelector("#evaluationRating"),
-  indicatorGrid: document.querySelector("#indicatorGrid"),
-  milestoneList: document.querySelector("#milestoneList"),
-  logList: document.querySelector("#logList"),
-  todayFocus: document.querySelector("#todayFocus"),
-  projectDialog: document.querySelector("#projectDialog"),
-  projectForm: document.querySelector("#projectForm"),
-  dialogTitle: document.querySelector("#dialogTitle"),
-  closeDialogButton: document.querySelector("#closeDialogButton"),
-  deleteProjectButton: document.querySelector("#deleteProjectButton"),
-  copyMonthlyReport: document.querySelector("#copyMonthlyReport"),
-  copyRiskReport: document.querySelector("#copyRiskReport"),
-  toast: document.querySelector("#toast"),
+  viewTitle: $("#viewTitle"), search: $("#searchInput"), metricGrid: $("#metricGrid"), rankList: $("#rankList"),
+  budgetChart: $("#budgetChart"), projectRows: $("#projectRows"), projectCount: $("#projectCount"),
+  evaluationList: $("#evaluationList"), evaluationTitle: $("#evaluationTitle"), evaluationRating: $("#evaluationRating"),
+  indicatorGrid: $("#indicatorGrid"), milestoneList: $("#milestoneList"), logList: $("#logList"),
+  todayFocus: $("#todayFocus"), dialog: $("#projectDialog"), form: $("#projectForm"), dialogTitle: $("#dialogTitle"),
+  deleteButton: $("#deleteProjectButton"), toast: $("#toast"),
 };
 
-const viewTitles = {
-  dashboard: "总览看板",
-  projects: "项目管理",
-  evaluation: "效果评估",
-  reports: "报告中心",
-};
-
-const indicatorLabels = {
-  ecology: "生态成效",
-  management: "过程管理",
-  fund: "资金规范",
-  public: "公众参与",
-};
-
-function money(value) {
-  return `${Number(value || 0).toFixed(1)} 万`;
+function money(v) { return `${Number(v || 0).toFixed(1)} 万`; }
+function pct(v) { return `${Math.round(Number(v || 0))}%`; }
+function clamp(v, d = 0) {
+  const n = Number(v);
+  return Math.max(0, Math.min(100, Number.isFinite(n) ? Math.round(n) : d));
 }
-
-function pct(value) {
-  return `${Number(value || 0).toFixed(0)}%`;
+function score(p) {
+  const i = p.indicators || {};
+  return Number(((i.ecology || 0) * 0.4 + (i.management || 0) * 0.25 + (i.fund || 0) * 0.2 + (i.public || 0) * 0.15).toFixed(1));
 }
-
+function rating(s) { return s >= 85 ? "优秀" : s >= 75 ? "良好" : s >= 60 ? "合格" : "需整改"; }
+function enrich(p) {
+  const s = score(p);
+  return { ...p, score: s, rating: rating(s) };
+}
+function riskClass(r) { return r === "高" ? "high" : r === "中" ? "mid" : "low"; }
 function nowLabel() {
-  const now = new Date();
-  const pad = (value) => String(value).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
-
-function riskClass(risk) {
-  if (risk === "高") return "high";
-  if (risk === "中") return "mid";
-  return "low";
-}
-
-function bounded(value, fallback = 0) {
-  const number = Number(value);
-  return Math.max(0, Math.min(100, Number.isFinite(number) ? Math.round(number) : fallback));
-}
-
-function scoreProject(project) {
-  const indicators = project.indicators || {};
-  return Number(
-    (
-      Number(indicators.ecology || 0) * 0.4 +
-      Number(indicators.management || 0) * 0.25 +
-      Number(indicators.fund || 0) * 0.2 +
-      Number(indicators.public || 0) * 0.15
-    ).toFixed(1),
-  );
-}
-
-function ratingFromScore(score) {
-  if (score >= 85) return "优秀";
-  if (score >= 75) return "良好";
-  if (score >= 60) return "合格";
-  return "需整改";
-}
-
-function enrichProject(project) {
-  const score = scoreProject(project);
-  return { ...project, score, rating: ratingFromScore(score) };
-}
-
-function computeOverview(projects) {
-  if (!projects.length) {
-    return {
-      totalProjects: 0,
-      activeProjects: 0,
-      totalBudget: 0,
-      spentBudget: 0,
-      averageProgress: 0,
-      averageScore: 0,
-      warningCount: 0,
-    };
-  }
-  const enriched = projects.map(enrichProject);
+function overview() {
+  const ps = state.projects;
+  if (!ps.length) return { totalProjects: 0, activeProjects: 0, totalBudget: 0, spentBudget: 0, averageProgress: 0, averageScore: 0, warningCount: 0 };
   return {
-    totalProjects: projects.length,
-    activeProjects: projects.filter((project) => project.status === "实施中").length,
-    totalBudget: Number(projects.reduce((sum, project) => sum + Number(project.budget || 0), 0).toFixed(1)),
-    spentBudget: Number(projects.reduce((sum, project) => sum + Number(project.spent || 0), 0).toFixed(1)),
-    averageProgress: Number((projects.reduce((sum, project) => sum + Number(project.progress || 0), 0) / projects.length).toFixed(1)),
-    averageScore: Number((enriched.reduce((sum, project) => sum + project.score, 0) / enriched.length).toFixed(1)),
-    warningCount: projects.filter((project) => project.risk === "高" || project.status === "预警").length,
+    totalProjects: ps.length,
+    activeProjects: ps.filter((p) => p.status === "实施中").length,
+    totalBudget: Number(ps.reduce((n, p) => n + Number(p.budget || 0), 0).toFixed(1)),
+    spentBudget: Number(ps.reduce((n, p) => n + Number(p.spent || 0), 0).toFixed(1)),
+    averageProgress: Number((ps.reduce((n, p) => n + Number(p.progress || 0), 0) / ps.length).toFixed(1)),
+    averageScore: Number((ps.reduce((n, p) => n + Number(p.score || 0), 0) / ps.length).toFixed(1)),
+    warningCount: ps.filter((p) => p.risk === "高" || p.status === "预警").length,
   };
 }
+function save() { localStorage.setItem(KEY, JSON.stringify({ projects: state.projects, logs: state.logs })); }
+function toast(msg) {
+  els.toast.textContent = msg;
+  els.toast.classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => els.toast.classList.remove("show"), 2400);
+}
+function filtered() {
+  const q = state.query.trim().toLowerCase();
+  if (!q) return state.projects;
+  return state.projects.filter((p) => [p.name, p.area, p.owner, p.category, p.status].join(" ").toLowerCase().includes(q));
+}
+function recompute() { state.projects = state.projects.map(enrich); }
 
-function saveState() {
-  localStorage.setItem(
-    STORAGE_KEY,
-    JSON.stringify({
-      projects: state.projects,
-      logs: state.logs,
-    }),
-  );
+async function load() {
+  const cached = localStorage.getItem(KEY);
+  const data = cached ? JSON.parse(cached) : await (await fetch("./platform.json")).json();
+  state.projects = data.projects || [];
+  state.logs = data.logs || [];
+  recompute();
+  state.selected = state.projects[0]?.id || null;
+  save();
+  render();
 }
 
-function refreshComputed() {
-  state.projects = state.projects.map(enrichProject);
-  state.overview = computeOverview(state.projects);
-}
-
-async function loadData() {
-  const saved = localStorage.getItem(STORAGE_KEY);
-  if (saved) {
-    const data = JSON.parse(saved);
-    state.projects = data.projects || [];
-    state.logs = data.logs || [];
-  } else {
-    const response = await fetch("./platform.json");
-    const data = await response.json();
-    state.projects = data.projects || [];
-    state.logs = data.logs || [];
-    saveState();
-  }
-  refreshComputed();
-  state.selectedProjectId = state.selectedProjectId || state.projects[0]?.id || null;
-  renderAll();
-}
-
-function filteredProjects() {
-  const query = state.query.trim().toLowerCase();
-  if (!query) return state.projects;
-  return state.projects.filter((project) =>
-    [project.name, project.area, project.owner, project.category, project.status]
-      .join(" ")
-      .toLowerCase()
-      .includes(query),
-  );
-}
-
-function nextId() {
-  return Math.max(0, ...state.projects.map((project) => Number(project.id || 0))) + 1;
-}
-
-function persistAndRender(message) {
-  refreshComputed();
-  saveState();
-  renderAll();
-  if (message) showToast(message);
-}
-
-function renderAll() {
-  renderNavigation();
+function render() {
+  recompute();
+  renderNav();
   renderDashboard();
   renderProjects();
   renderEvaluation();
   renderReports();
 }
-
-function renderNavigation() {
-  document.querySelectorAll(".nav-button").forEach((button) => {
-    button.classList.toggle("active", button.dataset.view === state.view);
-  });
-  document.querySelectorAll(".view").forEach((view) => {
-    view.classList.toggle("active", view.id === `${state.view}View`);
-  });
+function renderNav() {
+  document.querySelectorAll(".nav-button").forEach((b) => b.classList.toggle("active", b.dataset.view === state.view));
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `${state.view}View`));
   els.viewTitle.textContent = viewTitles[state.view];
 }
-
 function renderDashboard() {
-  const overview = state.overview;
+  const o = overview();
   els.metricGrid.innerHTML = [
-    ["项目总数", overview.totalProjects, "台账项目"],
-    ["实施中", overview.activeProjects, "过程监管"],
-    ["总预算", money(overview.totalBudget), "资金计划"],
-    ["已支出", money(overview.spentBudget), "执行金额"],
-    ["平均进度", pct(overview.averageProgress), "实施进展"],
-    ["平均评分", overview.averageScore || 0, "综合成效"],
-  ]
-    .map(
-      ([label, value, note]) => `
-        <article class="metric-card">
-          <span>${label}</span>
-          <strong>${value}</strong>
-          <em>${note}</em>
-        </article>
-      `,
-    )
-    .join("");
-
-  els.todayFocus.textContent = overview.warningCount > 0 ? `${overview.warningCount} 个项目需关注` : "暂无高风险项目";
-  els.rankList.innerHTML = [...state.projects]
-    .sort((a, b) => b.score - a.score)
-    .map(
-      (project) => `
-        <div class="rank-item">
-          <div class="rank-top">
-            <strong>${project.name}</strong>
-            <span class="score-pill">${project.score} ${project.rating}</span>
-          </div>
-          <span class="project-meta">${project.area || "未填区域"} · ${project.category}</span>
-          <div class="meter"><span style="width:${project.score}%"></span></div>
-        </div>
-      `,
-    )
-    .join("");
-
-  els.budgetChart.innerHTML = state.projects
-    .map((project) => {
-      const rate = project.budget > 0 ? Math.min(100, (project.spent / project.budget) * 100) : 0;
-      return `
-        <div class="chart-row">
-          <span class="chart-label">${project.name}</span>
-          <div class="chart-track"><span style="width:${rate}%"></span></div>
-          <strong>${rate.toFixed(0)}%</strong>
-        </div>
-      `;
-    })
-    .join("");
+    ["项目总数", o.totalProjects, "台账项目"], ["实施中", o.activeProjects, "过程监管"], ["总预算", money(o.totalBudget), "资金计划"],
+    ["已支出", money(o.spentBudget), "执行金额"], ["平均进度", pct(o.averageProgress), "实施进展"], ["平均评分", o.averageScore, "综合成效"],
+  ].map(([a, b, c]) => `<article class="metric-card"><span>${a}</span><strong>${b}</strong><em>${c}</em></article>`).join("");
+  els.todayFocus.textContent = o.warningCount ? `${o.warningCount} 个项目需关注` : "暂无高风险项目";
+  els.rankList.innerHTML = [...state.projects].sort((a, b) => b.score - a.score).map((p) => `
+    <div class="rank-item"><div class="rank-top"><strong>${p.name}</strong><span class="score-pill">${p.score} ${p.rating}</span></div>
+    <span class="project-meta">${p.area || "未填区域"} · ${p.category}</span><div class="meter"><span style="width:${p.score}%"></span></div></div>`).join("");
+  els.budgetChart.innerHTML = state.projects.map((p) => {
+    const r = p.budget > 0 ? Math.min(100, p.spent / p.budget * 100) : 0;
+    return `<div class="chart-row"><span class="chart-label">${p.name}</span><div class="chart-track"><span style="width:${r}%"></span></div><strong>${r.toFixed(0)}%</strong></div>`;
+  }).join("");
 }
-
 function renderProjects() {
-  const projects = filteredProjects();
-  els.projectCount.textContent = `${projects.length} 个项目`;
-  els.projectRows.innerHTML =
-    projects
-      .map((project) => {
-        const fundRate = project.budget > 0 ? Math.min(100, (project.spent / project.budget) * 100) : 0;
-        return `
-          <tr>
-            <td>
-              <strong>${project.name}</strong>
-              <span class="project-meta">${project.area || "未填区域"} · ${project.owner || "未填负责人"}</span>
-            </td>
-            <td>${project.category}</td>
-            <td><span class="status-pill">${project.status}</span></td>
-            <td>
-              ${pct(project.progress)}
-              <div class="meter"><span style="width:${project.progress}%"></span></div>
-            </td>
-            <td>${money(project.spent)} / ${money(project.budget)}<span class="project-meta">${fundRate.toFixed(0)}%</span></td>
-            <td><span class="risk-pill ${riskClass(project.risk)}">${project.risk}</span></td>
-            <td><span class="score-pill">${project.score}</span></td>
-            <td>
-              <div class="row-actions">
-                <button type="button" data-edit="${project.id}">编辑</button>
-                <button type="button" data-eval="${project.id}">评估</button>
-              </div>
-            </td>
-          </tr>
-        `;
-      })
-      .join("") || `<tr><td colspan="8">没有匹配的项目</td></tr>`;
+  const ps = filtered();
+  els.projectCount.textContent = `${ps.length} 个项目`;
+  els.projectRows.innerHTML = ps.map((p) => {
+    const f = p.budget > 0 ? Math.min(100, p.spent / p.budget * 100) : 0;
+    return `<tr><td><strong>${p.name}</strong><span class="project-meta">${p.area || "未填区域"} · ${p.owner || "未填负责人"}</span></td>
+    <td>${p.category}</td><td><span class="status-pill">${p.status}</span></td><td>${pct(p.progress)}<div class="meter"><span style="width:${p.progress}%"></span></div></td>
+    <td>${money(p.spent)} / ${money(p.budget)}<span class="project-meta">${f.toFixed(0)}%</span></td><td><span class="risk-pill ${riskClass(p.risk)}">${p.risk}</span></td>
+    <td><span class="score-pill">${p.score}</span></td><td><div class="row-actions"><button data-edit="${p.id}">编辑</button><button data-eval="${p.id}">评估</button></div></td></tr>`;
+  }).join("") || `<tr><td colspan="8">没有匹配的项目</td></tr>`;
 }
-
 function renderEvaluation() {
-  const projects = filteredProjects();
-  if (!projects.some((project) => project.id === state.selectedProjectId)) {
-    state.selectedProjectId = projects[0]?.id || null;
+  const ps = filtered();
+  if (!ps.some((p) => p.id === state.selected)) state.selected = ps[0]?.id || null;
+  els.evaluationList.innerHTML = ps.map((p) => `<button class="evaluation-item ${p.id === state.selected ? "active" : ""}" data-select="${p.id}" type="button">
+    <div class="evaluation-top"><strong>${p.name}</strong><span class="score-pill">${p.score}</span></div><span class="project-meta">${p.status} · ${p.rating}</span></button>`).join("");
+  const p = state.projects.find((x) => x.id === state.selected);
+  if (!p) {
+    els.evaluationTitle.textContent = "请选择项目"; els.evaluationRating.textContent = "--"; els.indicatorGrid.innerHTML = ""; els.milestoneList.innerHTML = ""; return;
   }
-
-  els.evaluationList.innerHTML =
-    projects
-      .map(
-        (project) => `
-          <button class="evaluation-item ${project.id === state.selectedProjectId ? "active" : ""}" type="button" data-select="${project.id}">
-            <div class="evaluation-top">
-              <strong>${project.name}</strong>
-              <span class="score-pill">${project.score}</span>
-            </div>
-            <span class="project-meta">${project.status} · ${project.rating}</span>
-          </button>
-        `,
-      )
-      .join("") || `<div class="evaluation-item">没有匹配的项目</div>`;
-
-  const project = state.projects.find((item) => item.id === state.selectedProjectId);
-  if (!project) {
-    els.evaluationTitle.textContent = "请选择项目";
-    els.evaluationRating.textContent = "--";
-    els.indicatorGrid.innerHTML = "";
-    els.milestoneList.innerHTML = "";
-    return;
-  }
-
-  els.evaluationTitle.textContent = project.name;
-  els.evaluationRating.textContent = `${project.score} · ${project.rating}`;
-  els.indicatorGrid.innerHTML = Object.entries(project.indicators)
-    .map(
-      ([key, value]) => `
-        <div class="indicator-card">
-          <span>${indicatorLabels[key]}</span>
-          <strong>${value}</strong>
-          <div class="meter"><span style="width:${value}%"></span></div>
-        </div>
-      `,
-    )
-    .join("");
-  els.milestoneList.innerHTML = (project.milestones || [])
-    .map(
-      (item) => `
-        <div class="milestone-item">
-          <span class="check ${item.done ? "" : "pending"}">${item.done ? "✓" : "·"}</span>
-          <strong>${item.name}</strong>
-          <span class="project-meta">${item.date}</span>
-        </div>
-      `,
-    )
-    .join("");
+  els.evaluationTitle.textContent = p.name;
+  els.evaluationRating.textContent = `${p.score} · ${p.rating}`;
+  els.indicatorGrid.innerHTML = Object.entries(p.indicators || {}).map(([k, v]) =>
+    `<div class="indicator-card"><span>${indicatorNames[k]}</span><strong>${v}</strong><div class="meter"><span style="width:${v}%"></span></div></div>`).join("");
+  els.milestoneList.innerHTML = (p.milestones || []).map((m) =>
+    `<div class="milestone-item"><span class="check ${m.done ? "" : "pending"}">${m.done ? "✓" : "·"}</span><strong>${m.name}</strong><span class="project-meta">${m.date}</span></div>`).join("");
 }
-
 function renderReports() {
-  els.logList.innerHTML =
-    state.logs
-      .slice(0, 12)
-      .map(
-        (log) => `
-          <div class="log-item">
-            <div><strong>${log.action}</strong><small class="project-meta">${log.detail}</small></div>
-            <small>${log.time}</small>
-          </div>
-        `,
-      )
-      .join("") || `<div class="log-item">暂无操作日志</div>`;
+  els.logList.innerHTML = state.logs.slice(0, 12).map((l) =>
+    `<div class="log-item"><div><strong>${l.action}</strong><small class="project-meta">${l.detail}</small></div><small>${l.time}</small></div>`).join("") || `<div class="log-item">暂无操作日志</div>`;
 }
 
-function openProjectDialog(project = null) {
-  state.editingProjectId = project?.id || null;
-  els.dialogTitle.textContent = project ? "编辑项目" : "新增项目";
-  els.deleteProjectButton.style.display = project ? "inline-flex" : "none";
-  const form = els.projectForm;
-  form.reset();
-  const defaults = {
-    name: "",
-    category: "湿地保护",
-    area: "",
-    owner: "",
-    status: "实施中",
-    risk: "低",
-    budget: 0,
-    spent: 0,
-    progress: 0,
-    startDate: new Date().toISOString().slice(0, 10),
-    endDate: new Date().toISOString().slice(0, 10),
-    description: "",
-    ecology: 75,
-    management: 75,
-    fund: 75,
-    public: 75,
-  };
-  const values = project
-    ? {
-        ...project,
-        ecology: project.indicators.ecology,
-        management: project.indicators.management,
-        fund: project.indicators.fund,
-        public: project.indicators.public,
-      }
-    : defaults;
-  Object.entries({ ...defaults, ...values }).forEach(([key, value]) => {
-    if (form.elements[key]) form.elements[key].value = value;
-  });
-  els.projectDialog.showModal();
+function openDialog(p) {
+  state.editing = p?.id || null;
+  els.dialogTitle.textContent = p ? "编辑项目" : "新增项目";
+  els.deleteButton.style.display = p ? "inline-flex" : "none";
+  els.form.reset();
+  const d = { category: "湿地保护", status: "实施中", risk: "低", budget: 0, spent: 0, progress: 0, ecology: 75, management: 75, fund: 75, public: 75,
+    startDate: new Date().toISOString().slice(0, 10), endDate: new Date().toISOString().slice(0, 10) };
+  const v = p ? { ...p, ...p.indicators } : d;
+  Object.entries({ ...d, ...v }).forEach(([k, val]) => { if (els.form.elements[k]) els.form.elements[k].value = val; });
+  els.dialog.showModal();
 }
-
-function formPayload(projectId = null) {
-  const form = els.projectForm;
-  return enrichProject({
-    id: projectId ?? nextId(),
-    name: form.elements.name.value.trim() || "未命名项目",
-    category: form.elements.category.value,
-    area: form.elements.area.value,
-    owner: form.elements.owner.value,
-    status: form.elements.status.value,
-    risk: form.elements.risk.value,
-    budget: Number(form.elements.budget.value || 0),
-    spent: Number(form.elements.spent.value || 0),
-    progress: bounded(form.elements.progress.value),
-    startDate: form.elements.startDate.value,
-    endDate: form.elements.endDate.value,
-    description: form.elements.description.value,
-    indicators: {
-      ecology: bounded(form.elements.ecology.value, 75),
-      management: bounded(form.elements.management.value, 75),
-      fund: bounded(form.elements.fund.value, 75),
-      public: bounded(form.elements.public.value, 75),
-    },
-    milestones: state.projects.find((project) => project.id === projectId)?.milestones || [],
+function payload(id) {
+  const f = els.form.elements;
+  const old = state.projects.find((p) => p.id === id);
+  return enrich({
+    id: id || Math.max(0, ...state.projects.map((p) => p.id || 0)) + 1,
+    name: f.name.value.trim() || "未命名项目", category: f.category.value, area: f.area.value, owner: f.owner.value,
+    status: f.status.value, risk: f.risk.value, budget: Number(f.budget.value || 0), spent: Number(f.spent.value || 0), progress: clamp(f.progress.value),
+    startDate: f.startDate.value, endDate: f.endDate.value, description: f.description.value,
+    indicators: { ecology: clamp(f.ecology.value, 75), management: clamp(f.management.value, 75), fund: clamp(f.fund.value, 75), public: clamp(f.public.value, 75) },
+    milestones: old?.milestones || [],
   });
 }
-
 function saveProject() {
-  const editing = state.editingProjectId;
-  const project = formPayload(editing);
-  if (editing) {
-    state.projects = state.projects.map((item) => (item.id === editing ? project : item));
-    state.logs.unshift({ time: nowLabel(), action: "更新项目", detail: project.name });
-    showToast("项目已更新");
+  const p = payload(state.editing);
+  if (state.editing) {
+    state.projects = state.projects.map((x) => x.id === state.editing ? p : x);
+    state.logs.unshift({ time: nowLabel(), action: "更新项目", detail: p.name });
+    toast("项目已更新");
   } else {
-    state.projects.push(project);
-    state.logs.unshift({ time: nowLabel(), action: "创建项目", detail: project.name });
-    showToast("项目已创建");
+    state.projects.push(p);
+    state.logs.unshift({ time: nowLabel(), action: "创建项目", detail: p.name });
+    toast("项目已创建");
   }
-  els.projectDialog.close();
-  persistAndRender();
+  els.dialog.close(); save(); render();
 }
-
 function deleteProject() {
-  if (!state.editingProjectId) return;
-  const project = state.projects.find((item) => item.id === state.editingProjectId);
-  state.projects = state.projects.filter((item) => item.id !== state.editingProjectId);
-  state.logs.unshift({ time: nowLabel(), action: "删除项目", detail: project?.name || "项目" });
-  state.editingProjectId = null;
-  state.selectedProjectId = state.projects[0]?.id || null;
-  els.projectDialog.close();
-  persistAndRender("项目已删除");
+  const p = state.projects.find((x) => x.id === state.editing);
+  state.projects = state.projects.filter((x) => x.id !== state.editing);
+  state.logs.unshift({ time: nowLabel(), action: "删除项目", detail: p?.name || "项目" });
+  state.selected = state.projects[0]?.id || null;
+  els.dialog.close(); save(); render(); toast("项目已删除");
 }
-
-function reportText(type) {
-  const overview = state.overview;
+function report(type) {
+  const o = overview();
   if (type === "risk") {
-    const warnings = state.projects.filter((project) => project.risk === "高" || project.status === "预警" || project.score < 60);
-    if (!warnings.length) return "当前暂无高风险或低评分项目。";
-    return warnings
-      .map((project, index) => `${index + 1}. ${project.name}：风险${project.risk}，进度${project.progress}%，综合评分${project.score}，建议列入整改跟踪。`)
-      .join("\n");
+    const ps = state.projects.filter((p) => p.risk === "高" || p.status === "预警" || p.score < 60);
+    return ps.length ? ps.map((p, i) => `${i + 1}. ${p.name}：风险${p.risk}，进度${p.progress}%，综合评分${p.score}。`).join("\n") : "当前暂无高风险或低评分项目。";
   }
-  return [
-    `本期共监管 ${overview.totalProjects} 个保护项目，实施中 ${overview.activeProjects} 个。`,
-    `项目总预算 ${money(overview.totalBudget)}，已支出 ${money(overview.spentBudget)}，平均进度 ${pct(overview.averageProgress)}。`,
-    `综合成效平均分 ${overview.averageScore}，当前需重点关注 ${overview.warningCount} 个项目。`,
-  ].join("\n");
+  return `本期共监管 ${o.totalProjects} 个保护项目，实施中 ${o.activeProjects} 个。\n项目总预算 ${money(o.totalBudget)}，已支出 ${money(o.spentBudget)}，平均进度 ${pct(o.averageProgress)}。\n综合成效平均分 ${o.averageScore}，当前需重点关注 ${o.warningCount} 个项目。`;
 }
-
 async function copyReport(type) {
-  const text = reportText(type);
-  try {
-    await navigator.clipboard.writeText(text);
-    showToast("报告摘要已复制");
-  } catch {
-    showToast(text);
-  }
+  const text = report(type);
+  try { await navigator.clipboard.writeText(text); toast("报告摘要已复制"); } catch { toast(text); }
 }
 
-function showToast(message) {
-  els.toast.textContent = message;
-  els.toast.classList.add("show");
-  window.clearTimeout(showToast.timer);
-  showToast.timer = window.setTimeout(() => els.toast.classList.remove("show"), 2600);
-}
-
-document.querySelectorAll(".nav-button").forEach((button) => {
-  button.addEventListener("click", () => {
-    state.view = button.dataset.view;
-    renderNavigation();
-  });
+document.querySelectorAll(".nav-button").forEach((b) => b.onclick = () => { state.view = b.dataset.view; render(); });
+els.search.oninput = () => { state.query = els.search.value; renderProjects(); renderEvaluation(); };
+$("#newProjectButton").onclick = () => openDialog();
+$("#closeDialogButton").onclick = () => els.dialog.close();
+els.deleteButton.onclick = deleteProject;
+els.form.onsubmit = (e) => { e.preventDefault(); saveProject(); };
+$("#copyMonthlyReport").onclick = () => copyReport("monthly");
+$("#copyRiskReport").onclick = () => copyReport("risk");
+document.addEventListener("click", (e) => {
+  const edit = e.target.closest("[data-edit]")?.dataset.edit;
+  const ev = e.target.closest("[data-eval]")?.dataset.eval;
+  const sel = e.target.closest("[data-select]")?.dataset.select;
+  if (edit) openDialog(state.projects.find((p) => p.id === Number(edit)));
+  if (ev) { state.selected = Number(ev); state.view = "evaluation"; render(); }
+  if (sel) { state.selected = Number(sel); renderEvaluation(); }
 });
-
-els.searchInput.addEventListener("input", () => {
-  state.query = els.searchInput.value;
-  renderProjects();
-  renderEvaluation();
-});
-
-els.newProjectButton.addEventListener("click", () => openProjectDialog());
-els.closeDialogButton.addEventListener("click", () => els.projectDialog.close());
-els.deleteProjectButton.addEventListener("click", deleteProject);
-els.projectForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  saveProject();
-});
-
-document.addEventListener("click", (event) => {
-  const editId = event.target.closest("[data-edit]")?.dataset.edit;
-  const evalId = event.target.closest("[data-eval]")?.dataset.eval;
-  const selectId = event.target.closest("[data-select]")?.dataset.select;
-  if (editId) {
-    const project = state.projects.find((item) => item.id === Number(editId));
-    openProjectDialog(project);
-  }
-  if (evalId) {
-    state.selectedProjectId = Number(evalId);
-    state.view = "evaluation";
-    renderAll();
-  }
-  if (selectId) {
-    state.selectedProjectId = Number(selectId);
-    renderEvaluation();
-  }
-});
-
-els.copyMonthlyReport.addEventListener("click", () => copyReport("monthly"));
-els.copyRiskReport.addEventListener("click", () => copyReport("risk"));
-
-loadData().catch((error) => showToast(error.message));
+load().catch((e) => toast(e.message));
